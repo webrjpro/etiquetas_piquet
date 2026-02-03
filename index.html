@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gerador de Estampas & Etiquetas</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Ícones Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        
+        :root {
+            --paper-a4-w: 210mm;
+            --paper-a4-h: 297mm;
+            --paper-a3-w: 297mm;
+            --paper-a3-h: 420mm;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            margin: 0;
+            overflow: hidden; 
+            user-select: none;
+        }
+
+        /* --- CSS DE IMPRESSÃO --- */
+        @media print {
+            @page { margin: 0; size: auto; }
+            body * { visibility: hidden; }
+            #print-area, #print-area * { visibility: visible; }
+            #print-area {
+                position: absolute; left: 0; top: 0;
+                margin: 0; padding: 0;
+                background: white;
+                box-shadow: none !important;
+                width: 100% !important; height: 100% !important;
+                overflow: hidden;
+            }
+            .selected-row-highlight, .selected-item-highlight { outline: none !important; box-shadow: none !important; background: transparent !important; }
+            .no-print { display: none !important; }
+            /* Esconde o modal na impressão caso esteja aberto */
+            #print-modal { display: none !important; }
+            * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+        }
+
+        /* --- ESTILOS DE TELA --- */
+        .sidebar { height: 100vh; overflow-y: auto; }
+        .preview-container {
+            height: 100vh; overflow: auto;
+            display: flex; justify-content: center;
+            padding: 2rem; background-color: #e5e7eb;
+        }
+        .paper {
+            background: white;
+            box-shadow: 0 10px 25px -5px rgba(0,0,0,0.1);
+            margin: 0 auto; position: relative;
+            box-sizing: border-box;
+            transition: width 0.3s, height 0.3s;
+            transform-origin: top center;
+        }
+
+        /* Item Individual */
+        .grid-item {
+            position: relative;
+            display: flex; align-items: center; justify-content: center;
+            overflow: hidden;
+            background-color: #f9fafb;
+        }
+        /* Marcas de corte */
+        .crop-mark-tl { position: absolute; top: 0; left: 0; width: 5px; height: 5px; border-top: 1px solid #000; border-left: 1px solid #000; }
+        .crop-mark-tr { position: absolute; top: 0; right: 0; width: 5px; height: 5px; border-top: 1px solid #000; border-right: 1px solid #000; }
+        .crop-mark-bl { position: absolute; bottom: 0; left: 0; width: 5px; height: 5px; border-bottom: 1px solid #000; border-left: 1px solid #000; }
+        .crop-mark-br { position: absolute; bottom: 0; right: 0; width: 5px; height: 5px; border-bottom: 1px solid #000; border-right: 1px solid #000; }
+
+        /* Estilo da Linha Selecionada */
+        .row-container {
+            transition: background-color 0.2s;
+            border-radius: 4px;
+        }
+        .row-container:hover {
+            background-color: rgba(59, 130, 246, 0.05);
+        }
+        .selected-row-highlight {
+            outline: 2px solid #3b82f6; 
+            background-color: rgba(59, 130, 246, 0.1);
+            z-index: 5;
+        }
+        .selected-item-highlight {
+            outline: 2px solid #9333ea !important; 
+            box-shadow: 0 0 0 4px rgba(147, 51, 234, 0.2);
+            z-index: 10;
+        }
+        .draggable-img {
+            cursor: move; cursor: grab;
+        }
+        .draggable-img:active {
+            cursor: grabbing;
+        }
+
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    </style>
+</head>
+<body class="flex flex-col md:flex-row h-screen">
+
+    <!-- PAINEL LATERAL -->
+    <div class="sidebar w-full md:w-96 bg-white border-r border-gray-200 p-6 flex flex-col gap-6 z-20 shadow-xl no-print">
+        
+        <div class="border-b pb-4">
+            <h1 class="text-xl font-bold text-gray-800 flex items-center gap-2">
+                <i data-lucide="printer" class="text-blue-600"></i>
+                Gerador de Folhas
+            </h1>
+        </div>
+
+        <!-- 1. MODO -->
+        <div class="bg-blue-50 p-4 rounded-lg border border-blue-100">
+            <label class="text-xs font-bold text-gray-500 uppercase mb-2 block">1. Modo de Geração</label>
+            <div class="flex gap-2">
+                <button onclick="setMode('single')" id="btn-single" class="flex-1 py-2 px-3 text-sm rounded font-medium border border-blue-600 bg-blue-600 text-white transition-all">Único</button>
+                <button onclick="setMode('auto')" id="btn-auto" class="flex-1 py-2 px-3 text-sm rounded font-medium border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 transition-all">Automático</button>
+            </div>
+            <p id="mode-desc" class="text-[10px] text-blue-800 mt-2">Preenche a folha com uma única medida.</p>
+        </div>
+
+        <!-- 2. IMAGENS & AJUSTES -->
+        <div>
+            <div class="flex justify-between items-center mb-2">
+                <label class="text-xs font-bold text-gray-500 uppercase">2. Imagens</label>
+                <button onclick="clearImages()" class="text-xs text-red-500 hover:underline cursor-pointer">Limpar</button>
+            </div>
+            
+            <div id="image-list" class="flex gap-2 overflow-x-auto pb-2 min-h-[80px] mb-4">
+                <div onclick="document.getElementById('file-input').click()" class="flex-shrink-0 w-16 h-16 border-2 border-dashed border-gray-300 rounded-lg flex flex-col items-center justify-center cursor-pointer hover:border-blue-500 hover:text-blue-500 text-gray-400 bg-gray-50 transition-colors">
+                    <i data-lucide="plus" class="w-5 h-5"></i>
+                    <span class="text-[9px] font-bold mt-1">ADD</span>
+                </div>
+            </div>
+            <input type="file" id="file-input" class="hidden" accept="image/*" multiple onchange="handleFiles(this.files)">
+            
+            <!-- CONTROLES DE AJUSTE -->
+            <div class="bg-gray-50 p-3 rounded-lg border border-gray-200">
+                <label class="text-[10px] font-bold text-gray-500 uppercase mb-2 block">Ajuste da Imagem</label>
+                
+                <div class="space-y-2">
+                    <label class="flex items-center gap-2 text-xs cursor-pointer">
+                        <input type="radio" name="fitMode" value="contain" checked onchange="updateFitMode(this.value)" class="text-blue-600">
+                        <span>Ajustar (Sem cortar)</span>
+                    </label>
+                    <label class="flex items-center gap-2 text-xs cursor-pointer">
+                        <input type="radio" name="fitMode" value="cover" onchange="updateFitMode(this.value)" class="text-blue-600">
+                        <span>Preencher (Zoom)</span>
+                    </label>
+                    <label class="flex items-center gap-2 text-xs cursor-pointer font-bold text-blue-700">
+                        <input type="radio" name="fitMode" value="manual" onchange="updateFitMode(this.value)" class="text-blue-600">
+                        <span>MANUAL (Arrastar / Sliders)</span>
+                    </label>
+                </div>
+
+                <!-- Sliders Manuais -->
+                <div id="manual-controls" class="hidden mt-3 pt-3 border-t border-gray-200 space-y-4">
+                    <div id="selection-indicator" class="bg-gray-100 text-gray-600 p-2 rounded text-[10px] font-bold flex items-center gap-2 border border-gray-200">
+                        <i data-lucide="mouse-pointer-2" class="w-3 h-3"></i>
+                        <span id="selected-label">Clique numa imagem para editar</span>
+                    </div>
+
+                    <div class="space-y-2 opacity-50 pointer-events-none" id="slider-group">
+                        <div class="space-y-2">
+                            <div class="text-[10px] font-bold text-gray-400 uppercase">1. Tamanho (Zoom/Esticar)</div>
+                            <div>
+                                <div class="flex justify-between text-xs mb-1">
+                                    <span>Largura</span>
+                                    <span id="scale-x-val" class="font-bold">100%</span>
+                                </div>
+                                <input type="range" min="10" max="250" value="100" id="scale-x" oninput="updateManualControls()" class="w-full h-1.5 bg-gray-300 rounded-lg appearance-none cursor-pointer accent-blue-600">
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-xs mb-1">
+                                    <span>Altura</span>
+                                    <span id="scale-y-val" class="font-bold">100%</span>
+                                </div>
+                                <input type="range" min="10" max="250" value="100" id="scale-y" oninput="updateManualControls()" class="w-full h-1.5 bg-gray-300 rounded-lg appearance-none cursor-pointer accent-blue-600">
+                            </div>
+                        </div>
+
+                        <div class="space-y-2 pt-2 border-t border-gray-200 border-dashed">
+                            <div class="text-[10px] font-bold text-gray-400 uppercase flex justify-between">
+                                <span>2. Posição (Mover)</span>
+                                <span class="text-[8px] text-blue-600 font-normal normal-case">Dica: Arraste a imagem</span>
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-xs mb-1">
+                                    <span>Horizontal X</span>
+                                    <span id="pos-x-val" class="font-mono text-[9px]">0%</span>
+                                </div>
+                                <input type="range" min="-150" max="150" value="0" id="pos-x" oninput="updateManualControls()" class="w-full h-1.5 bg-gray-300 rounded-lg appearance-none cursor-pointer accent-purple-600">
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-xs mb-1">
+                                    <span>Vertical Y</span>
+                                    <span id="pos-y-val" class="font-mono text-[9px]">0%</span>
+                                </div>
+                                <input type="range" min="-150" max="150" value="0" id="pos-y" oninput="updateManualControls()" class="w-full h-1.5 bg-gray-300 rounded-lg appearance-none cursor-pointer accent-purple-600">
+                            </div>
+                            <div class="flex justify-between mt-2">
+                                <button onclick="resetSelectionSettings()" class="w-full text-[10px] bg-red-50 hover:bg-red-100 text-red-600 px-2 py-1.5 rounded border border-red-100 transition-colors">
+                                    Resetar Seleção
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. MEDIDAS -->
+        <div id="size-selector-container">
+            <label class="text-xs font-bold text-gray-500 uppercase mb-2 block">3. Medida (cm)</label>
+            <select id="preset-select" onchange="updateSettings()" class="w-full p-2.5 bg-white border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                <option value="G">G (8 x 4 cm)</option>
+                <option value="R">R - Redondo (5 x 5 cm)</option>
+                <option value="M">M (6 x 4 cm)</option>
+                <option value="P">P (5 x 3 cm)</option>
+                <option value="PP">PP (4 x 2 cm)</option>
+                <option value="Termo">Termocolante (5 x 2 cm)</option>
+            </select>
+        </div>
+
+        <!-- 4. PAPEL E ESPAÇO -->
+        <div class="grid grid-cols-2 gap-4">
+            <div>
+                <label class="text-xs font-bold text-gray-500 uppercase mb-2 block">Papel</label>
+                <div class="flex rounded-md shadow-sm">
+                    <button onclick="setPaper('A4')" id="btn-a4" class="flex-1 py-1.5 text-xs font-medium border border-gray-800 bg-gray-800 text-white rounded-l-md">A4</button>
+                    <button onclick="setPaper('A3')" id="btn-a3" class="flex-1 py-1.5 text-xs font-medium border border-gray-300 bg-white text-gray-700 rounded-r-md hover:bg-gray-50">A3</button>
+                </div>
+            </div>
+            <div>
+                <label class="text-xs font-bold text-gray-500 uppercase mb-2 block">Espaço: <span id="gap-value">2</span>mm</label>
+                <input type="range" id="gap-input" min="0" max="10" value="2" oninput="updateSettings()" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600">
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2 pt-2">
+            <input type="checkbox" id="guides-check" checked onchange="updateSettings()" class="w-4 h-4 text-blue-600 rounded focus:ring-blue-500">
+            <label for="guides-check" class="text-sm text-gray-700 cursor-pointer">Mostrar linhas de corte</label>
+        </div>
+
+        <div class="mt-auto pt-6 border-t border-gray-200">
+            <button onclick="openPrintModal()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg flex items-center justify-center gap-2 shadow-lg transition-transform active:scale-95">
+                <i data-lucide="printer" class="w-5 h-5"></i>
+                Salvar PDF / Imprimir
+            </button>
+            <p class="text-[10px] text-gray-400 text-center mt-2 px-2">
+                Para <strong>qualidade máxima</strong>, selecione "Salvar como PDF" na janela de impressão.
+            </p>
+        </div>
+    </div>
+
+    <!-- ÁREA DE VISUALIZAÇÃO -->
+    <div class="flex-1 preview-container bg-gray-200">
+        <div id="print-area" class="paper transition-all duration-300">
+            <div id="paper-content" class="w-full h-full relative"></div>
+            <div class="absolute bottom-2 right-2 text-[9px] text-gray-300 no-print font-mono">
+                Gerado via Sistema Web
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL DE INSTRUÇÕES (NOVO) -->
+    <div id="print-modal" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-lg shadow-xl max-w-md w-full p-6 relative">
+            <button onclick="closePrintModal()" class="absolute top-4 right-4 text-gray-400 hover:text-gray-600">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+            
+            <h3 class="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
+                <i data-lucide="info" class="text-blue-600"></i>
+                Atenção na Impressão
+            </h3>
+            
+            <p class="text-sm text-gray-600 mb-4">
+                Na janela que vai abrir, clique em <strong>"Mais definições"</strong> e confira se está tudo igual abaixo para não cortar nada:
+            </p>
+            
+            <div class="bg-yellow-50 p-4 rounded-md border border-yellow-200 text-sm space-y-3 mb-6">
+                <div class="flex justify-between border-b border-yellow-200 pb-2">
+                    <span class="font-medium text-gray-600">Tamanho do papel</span>
+                    <!-- Mostra dinamicamente A4 ou A3 conforme escolhido -->
+                    <span class="font-bold text-blue-700 text-lg" id="modal-paper-size">A4</span>
+                </div>
+                <div class="flex justify-between border-b border-yellow-200 pb-2">
+                    <span class="font-medium text-gray-600">Páginas por folha</span>
+                    <span class="font-bold text-gray-800">1</span>
+                </div>
+                <div class="flex justify-between border-b border-yellow-200 pb-2">
+                    <span class="font-medium text-gray-600">Margens</span>
+                    <span class="font-bold text-gray-800">Padrão</span>
+                </div>
+                <div class="flex justify-between border-b border-yellow-200 pb-2">
+                    <span class="font-medium text-gray-600">Escala</span>
+                    <span class="font-bold text-gray-800">Padrão (100%)</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="font-medium text-gray-600">Opções</span>
+                    <span class="font-bold text-gray-800">Gráficos de plano de fundo</span>
+                </div>
+            </div>
+
+            <button onclick="confirmPrint()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg flex items-center justify-center gap-2 shadow-lg transition-transform active:scale-95">
+                <i data-lucide="printer" class="w-5 h-5"></i>
+                Entendi, Imprimir Agora
+            </button>
+        </div>
+    </div>
+
+    <!-- SCRIPT -->
+    <script>
+        const PRESETS = {
+            'G': { w: 8, h: 4, label: 'G', shape: 'rect' },
+            'R': { w: 5, h: 5, label: 'R', shape: 'circle' },
+            'M': { w: 6, h: 4, label: 'M', shape: 'rect' },
+            'P': { w: 5, h: 3, label: 'P', shape: 'rect' }, // Atualizado 5x3
+            'PP': { w: 4, h: 2, label: 'PP', shape: 'rect' },
+            'Termo': { w: 5, h: 2, label: 'Termo', shape: 'rect' }
+        };
+
+        const PAPERS = { 'A4': { w: 210, h: 297 }, 'A3': { w: 297, h: 420 } };
+        const HEADER_SEQUENCE = ['G', 'R', 'M', 'P']; 
+        const FILL_PRESET = 'PP'; 
+
+        let state = {
+            mode: 'single',
+            paper: 'A4',
+            preset: 'G',
+            gap: 2,
+            showGuides: true,
+            images: [],
+            fitMode: 'contain',
+            settingsMap: {}, 
+            selection: null
+        };
+
+        let dragState = {
+            isDragging: false,
+            startX: 0,
+            startY: 0,
+            initialPosX: 0,
+            initialPosY: 0,
+            targetKey: null,
+            targetElementWidth: 0,
+            targetElementHeight: 0
+        };
+
+        window.onload = () => { 
+            render(); 
+            lucide.createIcons();
+            window.addEventListener('mousemove', handleGlobalMouseMove);
+            window.addEventListener('mouseup', handleGlobalMouseUp);
+        };
+
+        // --- FUNÇÕES DO MODAL ---
+        function openPrintModal() {
+            // Atualiza o texto do tamanho do papel no modal
+            const paperEl = document.getElementById('modal-paper-size');
+            paperEl.innerText = state.paper;
+            
+            // Destaque visual se for A3 para chamar atenção
+            if(state.paper === 'A3') {
+                paperEl.className = "font-bold text-red-600 text-xl border-2 border-red-500 rounded px-2 bg-red-50";
+            } else {
+                paperEl.className = "font-bold text-blue-700 text-lg";
+            }
+
+            document.getElementById('print-modal').classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closePrintModal() {
+            document.getElementById('print-modal').classList.add('hidden');
+        }
+
+        function confirmPrint() {
+            closePrintModal();
+            window.print();
+        }
+
+        // --- SISTEMA DE SELEÇÃO E CONFIGURAÇÃO ---
+        function getSettingsKey() {
+            if (!state.selection) return null;
+            if (state.selection.type === 'row') return `row-${state.selection.r}`;
+            if (state.selection.type === 'item') return `item-${state.selection.r}-${state.selection.c}`;
+            return null;
+        }
+
+        function resolveSettings(r, c) {
+            const itemKey = `item-${r}-${c}`;
+            const rowKey = `row-${r}`;
+            if (state.settingsMap[itemKey]) return { ...state.settingsMap[itemKey], isItemSpecific: true };
+            if (state.settingsMap[rowKey]) return { ...state.settingsMap[rowKey], isItemSpecific: false };
+            return { scaleX: 100, scaleY: 100, posX: 0, posY: 0, isItemSpecific: false };
+        }
+
+        function selectObject(type, r, c) {
+            state.selection = { type, r, c };
+            updateSelectionUI();
+            render(); 
+        }
+
+        function updateSelectionUI() {
+            const indicator = document.getElementById('selection-indicator');
+            const label = document.getElementById('selected-label');
+            const sliderGroup = document.getElementById('slider-group');
+
+            if (!state.selection) {
+                indicator.className = "bg-gray-100 text-gray-600 p-2 rounded text-[10px] font-bold flex items-center gap-2 border border-gray-200";
+                label.innerText = "Clique numa imagem ou linha";
+                sliderGroup.classList.add('opacity-50', 'pointer-events-none');
+                return;
+            }
+
+            sliderGroup.classList.remove('opacity-50', 'pointer-events-none');
+            if (state.selection.type === 'row') {
+                indicator.className = "bg-blue-100 text-blue-800 p-2 rounded text-[10px] font-bold flex items-center gap-2 border border-blue-200";
+                label.innerText = `Editando Linha ${state.selection.r + 1} (Todos)`;
+            } else {
+                indicator.className = "bg-purple-100 text-purple-800 p-2 rounded text-[10px] font-bold flex items-center gap-2 border border-purple-200";
+                label.innerText = `Editando Item Único (L${state.selection.r + 1} : C${state.selection.c + 1})`;
+            }
+
+            const currentSettings = resolveSettings(state.selection.r, state.selection.c);
+            document.getElementById('scale-x').value = currentSettings.scaleX;
+            document.getElementById('scale-y').value = currentSettings.scaleY;
+            document.getElementById('pos-x').value = currentSettings.posX;
+            document.getElementById('pos-y').value = currentSettings.posY;
+            updateSliderLabels(currentSettings);
+        }
+
+        function updateSliderLabels(settings) {
+            document.getElementById('scale-x-val').innerText = settings.scaleX + '%';
+            document.getElementById('scale-y-val').innerText = settings.scaleY + '%';
+            document.getElementById('pos-x-val').innerText = Math.round(settings.posX) + '%';
+            document.getElementById('pos-y-val').innerText = Math.round(settings.posY) + '%';
+        }
+
+        function updateManualControls() {
+            if (!state.selection) return;
+            const key = getSettingsKey();
+            if (!state.settingsMap[key]) {
+                if (state.selection.type === 'item') {
+                    const inherited = resolveSettings(state.selection.r, state.selection.c);
+                    state.settingsMap[key] = { ...inherited };
+                } else {
+                    state.settingsMap[key] = { scaleX: 100, scaleY: 100, posX: 0, posY: 0 };
+                }
+            }
+            const s = state.settingsMap[key];
+            s.scaleX = document.getElementById('scale-x').value;
+            s.scaleY = document.getElementById('scale-y').value;
+            s.posX = document.getElementById('pos-x').value;
+            s.posY = document.getElementById('pos-y').value;
+            updateSliderLabels(s);
+            render();
+        }
+
+        function resetSelectionSettings() {
+            if (!state.selection) return;
+            const key = getSettingsKey();
+            delete state.settingsMap[key];
+            updateSelectionUI();
+            render();
+        }
+
+        function handleImgMouseDown(e, r, c, containerWidth, containerHeight) {
+            if (state.fitMode !== 'manual') return;
+            e.preventDefault(); e.stopPropagation();
+            selectObject('item', r, c);
+            const currentSettings = resolveSettings(r, c);
+            dragState.isDragging = true;
+            dragState.startX = e.clientX;
+            dragState.startY = e.clientY;
+            dragState.initialPosX = parseFloat(currentSettings.posX);
+            dragState.initialPosY = parseFloat(currentSettings.posY);
+            dragState.targetKey = `item-${r}-${c}`;
+            dragState.targetElementWidth = containerWidth;
+            dragState.targetElementHeight = containerHeight;
+            if (!state.settingsMap[dragState.targetKey]) {
+                state.settingsMap[dragState.targetKey] = { ...currentSettings };
+            }
+        }
+
+        function handleGlobalMouseMove(e) {
+            if (!dragState.isDragging) return;
+            e.preventDefault();
+            const deltaX = e.clientX - dragState.startX;
+            const deltaY = e.clientY - dragState.startY;
+            const percentX = (deltaX / dragState.targetElementWidth) * 100;
+            const percentY = (deltaY / dragState.targetElementHeight) * 100;
+            const s = state.settingsMap[dragState.targetKey];
+            s.posX = dragState.initialPosX + percentX;
+            s.posY = dragState.initialPosY + percentY;
+            document.getElementById('pos-x').value = s.posX;
+            document.getElementById('pos-y').value = s.posY;
+            updateSliderLabels(s);
+            render();
+        }
+
+        function handleGlobalMouseUp() {
+            if (dragState.isDragging) dragState.isDragging = false;
+        }
+
+        function updateFitMode(mode) {
+            state.fitMode = mode;
+            const manualDiv = document.getElementById('manual-controls');
+            if (mode === 'manual') {
+                manualDiv.classList.remove('hidden');
+                if (!state.selection) selectObject('row', 0, 0);
+            } else {
+                manualDiv.classList.add('hidden');
+                state.selection = null;
+            }
+            render();
+        }
+
+        function setMode(mode) {
+            state.mode = mode;
+            state.settingsMap = {}; state.selection = null;
+            document.getElementById('btn-single').className = mode === 'single' ? "flex-1 py-2 px-3 text-sm rounded font-medium border border-blue-600 bg-blue-600 text-white" : "flex-1 py-2 px-3 text-sm rounded font-medium border border-gray-300 bg-white text-gray-700";
+            document.getElementById('btn-auto').className = mode === 'auto' ? "flex-1 py-2 px-3 text-sm rounded font-medium border border-blue-600 bg-blue-600 text-white" : "flex-1 py-2 px-3 text-sm rounded font-medium border border-gray-300 bg-white text-gray-700";
+            render();
+        }
+
+        function setPaper(size) {
+            state.paper = size;
+            state.settingsMap = {}; state.selection = null;
+            document.getElementById('btn-a4').className = size === 'A4' ? "flex-1 py-1.5 text-xs font-medium border border-gray-800 bg-gray-800 text-white rounded-l-md" : "flex-1 py-1.5 text-xs font-medium border border-gray-300 bg-white text-gray-700 rounded-l-md";
+            document.getElementById('btn-a3').className = size === 'A3' ? "flex-1 py-1.5 text-xs font-medium border border-gray-800 bg-gray-800 text-white rounded-r-md" : "flex-1 py-1.5 text-xs font-medium border border-gray-300 bg-white text-gray-700 rounded-r-md";
+            render();
+        }
+
+        function updateSettings() {
+            state.preset = document.getElementById('preset-select').value;
+            state.gap = parseInt(document.getElementById('gap-input').value);
+            state.showGuides = document.getElementById('guides-check').checked;
+            document.getElementById('gap-value').textContent = state.gap;
+            render();
+        }
+
+        function handleFiles(files) {
+            if (!files.length) return;
+            Array.from(files).forEach(file => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    state.images.push(e.target.result);
+                    updateImageListUI();
+                    render();
+                };
+                reader.readAsDataURL(file);
+            });
+            document.getElementById('file-input').value = '';
+        }
+
+        function removeImage(index) {
+            state.images.splice(index, 1);
+            updateImageListUI();
+            render();
+        }
+
+        function clearImages() {
+            state.images = [];
+            updateImageListUI();
+            render();
+        }
+
+        function updateImageListUI() {
+            const list = document.getElementById('image-list');
+            while (list.children.length > 1) { list.removeChild(list.lastChild); }
+            state.images.forEach((imgSrc, idx) => {
+                const div = document.createElement('div');
+                div.className = "relative flex-shrink-0 w-16 h-16 bg-white border border-gray-200 rounded group";
+                div.innerHTML = `
+                    <img src="${imgSrc}" class="w-full h-full object-cover rounded">
+                    <div class="absolute top-0 left-0 bg-black bg-opacity-60 text-white text-[8px] px-1 rounded-br font-bold">L${idx+1}</div>
+                    <button onclick="removeImage(${idx})" class="absolute -top-1 -right-1 bg-red-500 text-white rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition-opacity shadow-sm">
+                        <i data-lucide="x" class="w-3 h-3"></i>
+                    </button>
+                `;
+                list.appendChild(div);
+            });
+            lucide.createIcons();
+        }
+
+        // --- RENDER ---
+        function render() {
+            const paperData = PAPERS[state.paper];
+            const paperEl = document.getElementById('print-area');
+            const contentEl = document.getElementById('paper-content');
+            
+            paperEl.style.width = `${paperData.w}mm`;
+            paperEl.style.height = `${paperData.h}mm`;
+            const padding = 3; 
+            paperEl.style.padding = `${padding}mm`;
+            contentEl.innerHTML = '';
+
+            const usableW = paperData.w - (padding * 2);
+            const usableH = paperData.h - (padding * 2);
+            
+            let currentY = 0;
+            let lineCounter = 0;
+            const numImages = state.images.length > 0 ? state.images.length : 1;
+
+            while (true) {
+                let pId;
+                let imageIndexForLine;
+
+                if (state.mode === 'single') {
+                    pId = state.preset;
+                    imageIndexForLine = lineCounter % numImages;
+                } else {
+                    const totalHeaderLines = HEADER_SEQUENCE.length * numImages;
+                    
+                    if (lineCounter < totalHeaderLines) {
+                        const sizeIndex = Math.floor(lineCounter / numImages);
+                        pId = HEADER_SEQUENCE[sizeIndex];
+                    } else {
+                        pId = FILL_PRESET;
+                    }
+                    imageIndexForLine = lineCounter % numImages;
+                }
+
+                const preset = PRESETS[pId];
+                // Tamanho Base em mm
+                const originalW = preset.w * 10;
+                const originalH = preset.h * 10;
+
+                // --- ALGORITMO DE OTIMIZAÇÃO ("SHRINK TO FIT") ---
+                // Verifica se diminuindo um pouco (até 10%), cabe +1 coluna
+                let optimalW = originalW;
+                let optimalH = originalH;
+                
+                // Colunas Padrão
+                const standardCols = Math.floor(usableW / (originalW + state.gap));
+                
+                // Tenta caber Standard + 1
+                const targetCols = standardCols + 1;
+                // Largura necessária para targetCols: (W * cols) + (Gap * cols) <= Usable
+                // newW * targetCols + gap * targetCols <= Usable
+                // newW <= (Usable / targetCols) - gap
+                const maxAllowedW = (usableW / targetCols) - state.gap;
+                
+                // Se a redução necessária for pequena (ex: > 90% do original), aplica
+                const shrinkThreshold = 0.90; // Aceita reduzir até 90% do tamanho original
+                
+                if (maxAllowedW >= (originalW * shrinkThreshold)) {
+                    // Otimização aceita!
+                    optimalW = maxAllowedW;
+                    // Reduz altura proporcionalmente para não distorcer formas como circulo
+                    const ratio = optimalW / originalW;
+                    optimalH = originalH * ratio;
+                }
+
+                // Recalcula colunas finais com tamanho otimizado (ou original)
+                // Checagem de segurança se a altura otimizada cabe na página
+                if (currentY + optimalH > usableH) break;
+                
+                // Se for shrink, usaremos targetCols, se não, standardCols.
+                // Mas recalculamos matematicamente para garantir
+                const cols = Math.floor(usableW / (optimalW + state.gap));
+
+                // Row Container
+                const rowDiv = document.createElement('div');
+                rowDiv.className = 'row-container';
+                rowDiv.style.display = 'flex';
+                rowDiv.style.marginBottom = `${state.gap}mm`;
+                rowDiv.style.position = 'relative';
+
+                const currentRowIndex = lineCounter;
+                if (state.fitMode === 'manual') {
+                    rowDiv.style.cursor = 'pointer';
+                    rowDiv.onmousedown = (e) => {
+                        selectObject('row', currentRowIndex, 0);
+                    };
+                    if (state.selection && state.selection.type === 'row' && state.selection.r === currentRowIndex) {
+                        rowDiv.classList.add('selected-row-highlight');
+                    }
+                }
+
+                if (state.mode === 'auto') {
+                    const label = document.createElement('div');
+                    label.className = "absolute -left-6 top-1/2 -translate-y-1/2 text-[8px] text-gray-400 no-print font-mono w-4 text-right pointer-events-none";
+                    label.innerText = preset.label;
+                    rowDiv.appendChild(label);
+                }
+
+                // ITENS PRINCIPAIS
+                // Passamos as dimensões otimizadas para a função de criação
+                for (let c = 0; c < cols; c++) {
+                    createItem(rowDiv, preset, currentRowIndex, c, imageIndexForLine, optimalW, optimalH);
+                }
+
+                // --- LÓGICA DE PREENCHIMENTO DE SOBRA (PP) ---
+                // Aplica da 5ª linha em diante (index >= 4)
+                if (state.mode === 'auto' && lineCounter >= 4) {
+                    const ppPreset = PRESETS['PP'];
+                    const ppWMm = ppPreset.w * 10;
+                    const ppHMm = ppPreset.h * 10;
+                    
+                    // Se a altura da linha atual (optimalH) for muito maior que a altura do PP (20mm),
+                    // o PP vai ficar alinhado ao topo ou centro. Centralizado fica melhor.
+                    // Mas precisamos calcular espaço horizontal
+                    
+                    let currentUsedWidth = cols * (optimalW + state.gap);
+                    let remaining = usableW - currentUsedWidth;
+
+                    // Enquanto couber um PP + gap
+                    let extraCount = 0;
+                    while (remaining >= (ppWMm + state.gap)) {
+                        const virtualCol = cols + extraCount;
+                        // Cria PP com tamanho padrão (não otimizado, pois é filler)
+                        // A altura do container da linha é ditada pelo item principal.
+                        // O PP precisa ser centralizado verticalmente se for menor.
+                        // Grid-Item já tem align-items: center.
+                        createItem(rowDiv, ppPreset, currentRowIndex, virtualCol, imageIndexForLine, ppWMm, ppHMm);
+                        
+                        remaining -= (ppWMm + state.gap);
+                        extraCount++;
+                    }
+                }
+
+                contentEl.appendChild(rowDiv);
+                currentY += (optimalH + state.gap);
+                lineCounter++;
+            }
+        }
+
+        // Função auxiliar atualizada com Width/Height dinamicos
+        function createItem(container, preset, r, c, imgIndex, wMm, hMm) {
+            const itemDiv = document.createElement('div');
+            itemDiv.className = 'grid-item';
+            
+            // Usa mm convertidos para cm na string de estilo se necessário, ou direto mm
+            // Vamos usar mm direto para precisão do shrink
+            itemDiv.style.width = `${wMm}mm`;
+            itemDiv.style.height = `${hMm}mm`;
+            itemDiv.style.marginRight = `${state.gap}mm`;
+            
+            if (state.fitMode === 'manual' && state.selection && state.selection.type === 'item' && state.selection.r === r && state.selection.c === c) {
+                itemDiv.classList.add('selected-item-highlight');
+            }
+
+            if (state.showGuides) itemDiv.style.border = '1px dashed #d1d5db';
+            if (preset.shape === 'circle') itemDiv.style.borderRadius = '50%';
+            else if (state.showGuides) {
+                itemDiv.innerHTML += `
+                    <div class="crop-mark-tl opacity-40"></div>
+                    <div class="crop-mark-tr opacity-40"></div>
+                    <div class="crop-mark-bl opacity-40"></div>
+                    <div class="crop-mark-br opacity-40"></div>
+                `;
+            }
+
+            const contentContainer = document.createElement('div');
+            contentContainer.style.width = '100%';
+            contentContainer.style.height = '100%';
+            contentContainer.style.display = 'flex';
+            contentContainer.style.alignItems = 'center';
+            contentContainer.style.justifyContent = 'center';
+            contentContainer.style.overflow = 'hidden'; 
+            
+            if (state.images.length > 0) {
+                const imgSrc = state.images[imgIndex];
+                let imgStyle = '';
+                if (state.fitMode === 'manual') {
+                    const settings = resolveSettings(r, c);
+                    imgStyle = `
+                        width: ${settings.scaleX}%; 
+                        height: ${settings.scaleY}%; 
+                        object-fit: fill;
+                        transform: translate(${settings.posX}%, ${settings.posY}%);
+                        pointer-events: auto;
+                    `;
+                    const img = document.createElement('img');
+                    img.src = imgSrc;
+                    img.style.cssText = imgStyle;
+                    img.className = "draggable-img"; 
+                    img.draggable = false; 
+                    img.onmousedown = (e) => {
+                        const rect = itemDiv.getBoundingClientRect();
+                        handleImgMouseDown(e, r, c, rect.width, rect.height);
+                    };
+                    contentContainer.appendChild(img);
+                } else {
+                    imgStyle = `width: 100%; height: 100%; object-fit: ${state.fitMode}; pointer-events: none;`;
+                    contentContainer.innerHTML = `<img src="${imgSrc}" style="${imgStyle}" />`;
+                }
+            } else {
+                // Arredonda para exibição
+                const displayW = (wMm / 10).toFixed(1);
+                const displayH = (hMm / 10).toFixed(1);
+                contentContainer.innerHTML = `
+                    <div class="text-center p-1 select-none pointer-events-none">
+                        <span class="text-gray-400 text-[10px] font-bold block">${preset.label}</span>
+                        <span class="text-gray-300 text-[8px]">${displayW.replace('.0','')}x${displayH.replace('.0','')}</span>
+                    </div>
+                `;
+            }
+
+            itemDiv.appendChild(contentContainer);
+            container.appendChild(itemDiv);
+        }
+    </script>
+</body>
+</html>
